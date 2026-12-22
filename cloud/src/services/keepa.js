@@ -11,15 +11,64 @@ if (!KEY) {
   throw new Error("KEEPA_API_KEY is required");
 }
 
+// Only aggregate this process's reported token consumption. Never log account
+// balance, refill rate, API keys, response bodies, or requested item IDs.
+const usage = { knownConsumedTokens: 0, measuredRequests: 0, unmeasuredRequests: 0 };
+
+function recordUsage(data) {
+  const consumed = data?.tokensConsumed;
+  if (Number.isSafeInteger(consumed) && consumed >= 0) {
+    usage.knownConsumedTokens += consumed;
+    usage.measuredRequests += 1;
+  } else {
+    usage.unmeasuredRequests += 1;
+  }
+}
+
+process.once("exit", () => {
+  if (usage.measuredRequests + usage.unmeasuredRequests === 0) return;
+  const digits = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+  console.log("[Keepa token usage]", JSON.stringify({
+    ...usage,
+    consumedTokensInWords: String(usage.knownConsumedTokens).split("").map(d => digits[Number(d)]).join(" "),
+    complete: usage.unmeasuredRequests === 0,
+  }));
+});
+
 const toJson = async (res) => {
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(
-      `Keepa ${res.status} ${res.statusText} - ${body.slice(0, 500)}`
-    );
+    let data;
+    try { data = JSON.parse(body); } catch {}
+    recordUsage(data);
+    // Preserve the retry wrapper's refillIn signal without exposing raw account
+    // metadata or error details (which can include credentials or balances).
+    const refill = body.match(/"refillIn"\s*:\s*(\d+)/);
+    const retryHint = refill ? ` - {"refillIn":${refill[1]}}` : "";
+    throw new Error(`Keepa ${res.status} ${res.statusText}${retryHint}`);
   }
-  return res.json();
+  let data;
+  try {
+    data = await res.json();
+  } catch (error) {
+    recordUsage(null);
+    throw new Error("Keepa returned invalid JSON");
+  }
+  recordUsage(data);
+  return data;
 };
+
+async function fetchWithUsage(url, options) {
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch (error) {
+    // The request might have reached Keepa even if no response was received.
+    recordUsage(null);
+    throw new Error("Keepa network request failed");
+  }
+  return toJson(response);
+}
 
 /**
  * Finder: POST /query
@@ -27,12 +76,11 @@ const toJson = async (res) => {
  */
 export async function keepaQuery(payload) {
   const url = `${API}/query?key=${encodeURIComponent(KEY)}&domain=${DOMAIN}`;
-  const res = await fetch(url, {
+  return fetchWithUsage(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
   });
-  return toJson(res);
 }
 
 /**
@@ -58,8 +106,7 @@ export async function keepaProduct(asins, options = {}) {
   }
 
   const url = `${API}/product?${params.toString()}`;
-  const res = await fetch(url);
-  return toJson(res);
+  return fetchWithUsage(url);
 }
 
 /**
