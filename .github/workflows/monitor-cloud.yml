@@ -21,7 +21,8 @@ jobs:
 
       # finder tuning
       FINDER_PER_PAGE: 100
-      FINDER_MAX_PAGES: 5
+      FINDER_MAX_PAGES: 1
+      FINDER_MAX_SALES_RANK: 500
       SLACK_BATCH: 3
 
       STRICT_FINDER: on
