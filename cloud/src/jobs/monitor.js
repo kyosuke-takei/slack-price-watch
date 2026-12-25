@@ -19,7 +19,8 @@ import { slack } from "../services/slack.js";
  * env
  * ========================= */
 const FINDER_PER_PAGE = numEnv("FINDER_PER_PAGE", 100);
-const FINDER_MAX_PAGES = numEnv("FINDER_MAX_PAGES", 5);
+const FINDER_MAX_PAGES = numEnv("FINDER_MAX_PAGES", 1);
+const FINDER_MAX_SALES_RANK = numEnv("FINDER_MAX_SALES_RANK", 500);
 const SLACK_BATCH = clamp(numEnv("SLACK_BATCH", 1), 1, 3);
 
 const PROFILE_LIMIT = numEnv("PROFILE_LIMIT", 30);
@@ -30,6 +31,7 @@ const ONLY_PROFILE = (process.env.ONLY_PROFILE || "all").trim().toLowerCase();
 
 // diff tuning
 const MIN_PRICE_YEN = numEnv("MIN_PRICE_YEN", 2000);
+const MIN_SELLERS = 3;
 const PRICE_DELTA_YEN = numEnv("PRICE_DELTA_YEN", 200);
 const RANK_DELTA_ABS = numEnv("RANK_DELTA_ABS", 5000);
 const SELLERS_DELTA_ABS = numEnv("SELLERS_DELTA_ABS", 1);
@@ -261,6 +263,14 @@ async function fetchAsinsForProfile(profile) {
       rootCategory: profile.rootCategory,
       page,
       perPage: FINDER_PER_PAGE,
+      // Product API は1商品ごとにトークンを使うため、通知条件に合わない商品は検索時点で除く。
+      // （同じ条件は processProfile でも最終確認する）
+      current_SALES_gte: 1,
+      current_SALES_lte: FINDER_MAX_SALES_RANK,
+      current_AMAZON_gte: -1, // -1 = Amazon本体の出品なし
+      current_AMAZON_lte: -1,
+      current_NEW_gte: MIN_PRICE_YEN,
+      totalOfferCount_gte: MIN_SELLERS,
       sort: [["current_SALES", "asc"]],
       productType: [0, 1, 2],
     };
@@ -467,7 +477,7 @@ async function processProfile(profile, state) {
       if (amazonPrice && amazonPrice > 0) continue;
 
       const sellers = getTotalOfferCount(stats);
-      if (sellers == null || sellers < 3) continue;
+      if (sellers == null || sellers < MIN_SELLERS) continue;
 
       const monthlySold = stats.salesRankDrops30 ?? stats.salesRankDrops90 ?? stats.salesRankDrops180 ?? null;
       const price = newPrice ?? amazonPrice ?? null;
